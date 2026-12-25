@@ -1,0 +1,205 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Bitácora de gym</title>
+<meta name="claude:search" content="Bitácora de entrenamiento de lunes a viernes. Se anotan kilos y repeticiones por serie, hay cronómetro de descanso automático y sugerencias para subir de peso. Registro de gimnasio y sobrecarga progresiva.">
+<style>
+:root{--bg:#f4f4f2;--card:#fff;--fg:#161616;--mut:#666;--line:#ddd;--ac:#1565c0;--on:#fff;--ok:#2e7d32;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px);color-scheme:light}
+@media(prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#111;--card:#1c1c1c;--fg:#eee;--mut:#aaa;--line:#333;--ac:#64b5f6;--on:#08131f;--ok:#81c784;color-scheme:dark}}
+:root[data-theme="dark"]{--bg:#111;--card:#1c1c1c;--fg:#eee;--mut:#aaa;--line:#333;--ac:#64b5f6;--on:#08131f;--ok:#81c784;color-scheme:dark}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font:16px system-ui,sans-serif}
+main{max-width:520px;margin:auto;padding:12px 12px 110px}
+h1{font-size:20px;margin:4px 0}
+p{margin:4px 0;color:var(--mut);font-size:14px}
+nav{display:grid;grid-template-columns:repeat(5,1fr);gap:6px;margin:10px 0}
+button,input{font:inherit;color:var(--fg);background:var(--card);border:1px solid var(--line);border-radius:8px;min-height:42px}
+button.on{background:var(--ac);color:var(--on);border-color:var(--ac)}
+section{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:10px;margin-bottom:10px}
+h2{font-size:16px;margin:0}
+.row{display:grid;grid-template-columns:34px 1fr 1fr 46px;gap:6px;margin-top:6px;align-items:center}
+input{width:100%;text-align:center}
+.done input{border-color:var(--ok)}
+.done button{background:var(--ok);color:var(--on)}
+.tip{color:var(--ac)}
+.small{min-height:34px;font-size:13px;margin-top:6px;padding:0 10px}
+#timer{position:fixed;left:0;right:0;bottom:0;background:var(--card);border-top:2px solid var(--ac);padding:8px 12px calc(8px + env(safe-area-inset-bottom,0px));display:none;gap:8px;align-items:center;justify-content:center}
+#t{font-size:30px;font-weight:700;min-width:90px}
+</style>
+</head>
+<body>
+<main>
+<h1>Bitácora de gym</h1>
+<p id="status">Cargando tu historial…</p>
+<nav id="nav"></nav>
+<div id="list"></div>
+<button id="backup" class="small">Ver respaldo de todo</button>
+<button id="import" class="small">Importar respaldo</button>
+<textarea id="csv" hidden rows="10" style="width:100%;margin-top:6px" aria-label="Respaldo"></textarea>
+</main>
+<div id="timer"><span id="t"></span><button id="more">+30 s</button><button id="skip">Saltar</button></div>
+<script>
+// [nombre, series, repMin, repMax, grupo, descanso(s)]
+const R={
+Lun:[["Press inclinado",3,6,10,"A",150],["Remo sentado en máquina",3,6,10,"A",150],["Dominadas supinas (kg = lastre)",4,6,10,"B",150],["Press de pecho en máquina",2,6,10,"B",150],["Aperturas",3,10,15,"C",105],["Elevaciones laterales",3,10,15,"C",105],["Curl inclinado",3,10,15,"D",90],["Tríceps en polea",2,10,15,"D",90]],
+Mar:[["Prensa",4,6,10,"A",150],["Crunch",5,10,15,"A",150],["Extensión de cuádriceps",4,10,15,"B",105],["Curl femoral acostado",3,10,15,"B",105],["Hip thrust",3,6,10,"C",150],["Pantorrilla",5,10,15,"D",90],["Abductores",5,10,15,"D",90]],
+Mié:[["Press militar",3,6,10,"A",120],["Curl martillo",3,10,15,"A",120],["Elevaciones laterales",4,10,15,"B",90],["Tríceps sobre la cabeza",4,10,15,"B",90],["Hombro posterior",5,10,15,"C",105],["Curl predicador",3,10,15,"C",105]],
+Jue:[["Curl femoral acostado",4,10,15,"A",105],["Extensión de cuádriceps",3,10,15,"A",105],["Hip thrust",4,6,10,"B",150],["Elevación de piernas",5,10,15,"B",150],["Curl femoral acostado",3,10,15,"C",105],["Pantorrilla",5,10,15,"D",90],["Abductores",5,10,15,"D",90]],
+Vie:[["Press inclinado",3,6,10,"A",150],["Jalón al pecho",3,6,10,"A",150],["Aperturas",3,10,15,"B",120],["Remo en T",3,6,10,"B",120],["Press militar",2,6,10,"C",120],["Hombro posterior",5,10,15,"C",120],["Fondos (kg = lastre)",2,6,10,"D",120],["Curl prono",3,10,15,"D",120],["Elevaciones laterales",3,10,15,"E",90],["Tríceps sobre la cabeza",3,10,15,"E",90]]};
+const $=id=>document.getElementById(id);
+const el=(tag,text,cls)=>{const e=document.createElement(tag);if(text!=null)e.textContent=text;if(cls)e.className=cls;return e};
+const now=new Date(),today=[now.getFullYear(),now.getMonth()+1,now.getDate()].map(n=>String(n).padStart(2,"0")).join("-");
+let day=Object.keys(R)[now.getDay()-1]||"Lun",logs={},db=null,path="",ready=true,queue=Promise.resolve();
+
+function local(){try{return JSON.parse(localStorage.getItem("gym")||"{}")}catch(e){return{}}}
+function save(id){
+  logs[id].t=Date.now();
+  if(!db)$("status").textContent="Guardado en este teléfono ✓";
+  try{localStorage.setItem("gym",JSON.stringify(logs))}catch(e){}
+  if(!db)return;
+  const copy=JSON.parse(JSON.stringify(logs[id]));
+  queue=queue.then(()=>db.doc(path+"/"+id).set(copy)).then(()=>$("status").textContent="Guardado en tu cuenta ✓").catch(()=>$("status").textContent="No se pudo guardar en la nube; quedó en este teléfono si el navegador lo permite.");
+}
+function compare(name){
+  const h=history(name,true);
+  if(!h.length)return [el("p","Aún no hay registros.")];
+  const best=s=>s.sets.reduce((a,b)=>b.k*(1+b.r/30)>a.k*(1+a.r/30)||(b.k===a.k&&b.r>a.r)?b:a);
+  const a=best(h[0]),out=[el("p","Más reciente ("+h[0].date+"): "+a.k+" kg × "+a.r)];
+  [["Hace 1 semana",7],["Hace 1 mes",30],["Hace 1 año",365],["Primer registro",0]].forEach(([label,days])=>{
+    const ref=days?h.find(x=>(Date.parse(h[0].date)-Date.parse(x.date))/864e5>=days):h[h.length-1];
+    if(!ref||ref===h[0])return;
+    const b=best(ref),pct=b.k>0?Math.round((a.k*(1+a.r/30)/(b.k*(1+b.r/30))-1)*100):null;
+    out.push(el("p",label+" ("+ref.date+"): "+b.k+" kg × "+b.r+(pct===null?"":" → cambio estimado "+(pct>0?"+":"")+pct+" %"),"tip"));
+  });
+  return out.concat(el("p","Todas las sesiones:"),h.map(x=>el("p",x.date+": "+text(x.sets))));
+}
+function history(name,all){
+  return Object.values(logs).filter(l=>all||l.date<today).sort((a,b)=>b.date.localeCompare(a.date))
+    .map(l=>({date:l.date,sets:Object.values(l.ex).filter(x=>x.n===name).flatMap(x=>Object.values(x.s))})).filter(h=>h.sets.length);
+}
+const text=s=>s.map(x=>(x.drop?"↓":"")+x.k+" kg × "+x.r).join(" · ");
+
+function render(){
+  $("nav").replaceChildren(...Object.keys(R).map(d=>{const b=el("button",d,d===day?"on":"");b.onclick=()=>{day=d;render()};return b}));
+  const id=today+"_"+Object.keys(R).indexOf(day);
+  $("list").replaceChildren(...R[day].flatMap((e,i)=>{
+    const c=card(e,i,id),pair=R[day].filter(x=>x[4]===e[4]);
+    if(pair[0]!==e)return [c];
+    const head=el("p",pair.length>1?"🔁 Pareja "+e[4]+" (alternar): 1 serie de "+pair[0][0]+" → 1 serie de "+pair[1][0]+" → descanso "+e[5]+" s. Repite.":"Bloque "+e[4]+" (solo, sin pareja): "+e[0]+" → descanso "+e[5]+" s.","tip");
+    return [head,c];
+  }));
+}
+function card([name,n,lo,hi,g,rest],i,id){
+  const box=el("section"),pos=R[day].slice(0,i).filter(x=>x[4]===g).length;
+  const partner=R[day].find((x,j)=>x[4]===g&&j!==i);
+  box.append(el("h2",g+(partner?pos+1:"")+". "+name),el("p",n+" series · "+lo+"–"+hi+" reps · descanso "+rest+" s"));
+  const h=history(name),saved=(logs[id]&&logs[id].ex[i]&&logs[id].ex[i].s)||{};
+  let weight="";
+  if(h.length){
+    const main=h[0].sets.filter(x=>!x.drop);
+    const top=Math.max(...main.map(x=>x.k));
+    const up=main.length>=n&&main.every(x=>x.r>=hi);
+    weight=up?top+2.5:top;
+    box.append(el("p","Última ("+h[0].date+"): "+text(h[0].sets)),el("p",up?"Sube a "+weight+" kg (o el siguiente peso disponible)":"Repite "+weight+" kg y busca 1 rep más","tip"));
+  }
+  const rows=el("div");box.append(rows);
+  const add=(key,drop)=>{
+    const s=saved[key],row=el("div",null,"row"+(s?" done":""));
+    const k=el("input"),r=el("input"),ok=el("button","✓");
+    k.type=r.type="number";k.inputMode="decimal";r.inputMode="numeric";k.step="0.25";
+    k.placeholder="kg";r.placeholder="reps";k.value=s?s.k:weight;r.value=s?s.r:"";
+    k.setAttribute("aria-label","Kilos");r.setAttribute("aria-label","Repeticiones");
+    const store=()=>{
+      const log=logs[id]||(logs[id]={date:today,day,ex:{},fresh:!db});
+      const ex=log.ex[i]||(log.ex[i]={n:name,s:{}});
+      ex.s[key]={k:Number(k.value)||0,r:Number(r.value),drop};
+      saved[key]=ex.s[key];row.classList.add("done");save(id);
+    };
+    ok.onclick=()=>{
+      if(!ready)return;
+      if(row.classList.contains("done")){delete logs[id].ex[i].s[key];delete saved[key];row.classList.remove("done");save(id);return}
+      if(!(Number(r.value)>0)){r.focus();return}
+      store();
+      if(drop)return;
+      if(partner&&pos===0&&Number(key)<=partner[1])$("status").textContent="Ahora haz: "+partner[0];
+      else start(rest);
+    };
+    k.onchange=r.onchange=()=>{if(row.classList.contains("done")&&Number(r.value)>0)store()};
+    row.append(el("span",drop?"↓":key),k,r,ok);rows.append(row);
+  };
+  for(let s=1;s<=n;s++)add(String(s),false);
+  Object.keys(saved).filter(k=>k[0]==="d").forEach(k=>add(k,true));
+  const drop=el("button","+ Serie descendente","small");
+  drop.onclick=()=>add("d"+Date.now(),true);
+  const hist=el("button","Historial","small"),out=el("div");
+  hist.onclick=()=>out.childNodes.length?out.replaceChildren():out.replaceChildren(...compare(name));
+  box.append(drop,document.createTextNode(" "),hist,out);
+  return box;
+}
+
+let end=0,tick,audio;
+function start(sec){
+  try{audio=audio||new AudioContext();audio.resume()}catch(e){}
+  end=Date.now()+sec*1000;$("timer").style.display="flex";clearInterval(tick);tick=setInterval(paint,250);paint();
+}
+function paint(){
+  const s=Math.max(0,Math.ceil((end-Date.now())/1000));
+  $("t").textContent=Math.floor(s/60)+":"+String(s%60).padStart(2,"0");
+  if(s)return;
+  clearInterval(tick);$("t").textContent="¡Ya!";
+  try{navigator.vibrate&&navigator.vibrate([300,100,300])}catch(e){}
+  try{const o=audio.createOscillator();o.connect(audio.destination);o.frequency.value=880;o.start();o.stop(audio.currentTime+.5)}catch(e){}
+}
+$("more").onclick=()=>{start(Math.max(0,(end-Date.now())/1000)+30)};
+$("backup").onclick=()=>{
+  const lines=["fecha,dia,ejercicio,kg,reps,descendente"];
+  Object.values(logs).sort((a,b)=>a.date.localeCompare(b.date)).forEach(l=>Object.values(l.ex).forEach(x=>Object.values(x.s).forEach(s=>lines.push([l.date,l.day,x.n,s.k,s.r,s.drop?"si":"no"].join(",")))));
+  const t=$("csv");t.hidden=false;t.value=lines.join("\n");t.select();
+};
+$("import").onclick=()=>{
+  const t=$("csv");
+  if(t.hidden||!t.value.startsWith("fecha,")){t.hidden=false;t.value="";t.placeholder="Pega aquí tu respaldo y vuelve a tocar Importar";t.focus();return}
+  const count={};let total=0;
+  t.value.trim().split("\n").slice(1).forEach(line=>{
+    const [date,d,n,k,r,drop]=line.trim().split(",");
+    if(!R[d])return;
+    const i=R[d].findIndex(e=>e[0]===n),id=date+"_"+Object.keys(R).indexOf(d);
+    if(i<0)return;
+    const c=id+"_"+i;count[c]=(count[c]||0)+1;
+    const log=logs[id]||(logs[id]={date,day:d,ex:{}});
+    const ex=log.ex[i]||(log.ex[i]={n,s:{}});
+    ex.s[drop==="si"?"d"+count[c]:String(count[c])]={k:Number(k),r:Number(r),drop:drop==="si"};total++;
+  });
+  try{localStorage.setItem("gym",JSON.stringify(logs))}catch(e){}
+  $("status").textContent="Series importadas: "+total;render();
+};
+$("skip").onclick=()=>{clearInterval(tick);$("timer").style.display="none"};
+
+(async()=>{
+  logs=local();
+  let msg="Se guarda en este navegador. Haz un respaldo cada mes.";
+  try{
+    const d=window.claude&&await window.claude.use("db"),u=window.claude&&await window.claude.use("user");
+    if(d&&u){
+      path="data/users/"+await u.id();
+      const snap=await d.collection(path).get();
+      if(snap.metadata&&snap.metadata.fromCache)throw new Error("offline");
+      const pend=new Set(Object.keys(logs));
+      snap.docs.forEach(x=>{
+        const c=JSON.parse(JSON.stringify(x.data())),l=logs[x.id];
+        if(l&&l.fresh){for(const i in l.ex)c.ex[i]={n:l.ex[i].n,s:{...(c.ex[i]&&c.ex[i].s),...l.ex[i].s}};logs[x.id]=c}
+        else if(!(l&&(l.t||0)>(c.t||0))){logs[x.id]=c;pend.delete(x.id)}
+      });
+      db=d;msg="Historial cargado. Marca ✓ al terminar cada serie.";
+      pend.forEach(id=>{delete logs[id].fresh;save(id)});
+    }
+  }catch(e){msg="No pude leer la nube; lo nuevo se guarda solo en este teléfono."}
+  ready=true;$("status").textContent=msg;render();
+})();
+render();
+if("serviceWorker" in navigator&&location.protocol==="https:")navigator.serviceWorker.register("sw.js");
+</script>
+</body>
+</html>
