@@ -34,6 +34,8 @@ input{width:100%;text-align:center}
 <h1>Bitácora de gym</h1>
 <p id="status">Cargando tu historial…</p>
 <nav id="nav"></nav>
+<button id="stats" class="small">📊 Estadísticas por semana</button> <button id="statsm" class="small">📊 Por mes</button>
+<div id="sout"></div>
 <div id="list"></div>
 <button id="backup" class="small">Ver respaldo de todo</button>
 <button id="import" class="small">Importar respaldo</button>
@@ -43,11 +45,11 @@ input{width:100%;text-align:center}
 <script>
 // [nombre, series, repMin, repMax, grupo, descanso(s)]
 const R={
-Lun:[["Press inclinado",3,6,10,"A",150],["Remo sentado en máquina",3,6,10,"A",150],["Dominadas supinas (kg = lastre)",4,6,10,"B",150],["Press de pecho en máquina",2,6,10,"B",150],["Aperturas",3,10,15,"C",105],["Elevaciones laterales",3,10,15,"C",105],["Curl inclinado",3,10,15,"D",90],["Tríceps en polea",2,10,15,"D",90]],
+Lun:[["Press inclinado",3,6,10,"A",150],["Remo sentado en máquina",3,6,10,"A",150],["Dominadas supinas (kg = lastre)",4,6,10,"B",150],["Press de pecho en máquina",2,6,10,"B",150],["Aperturas",3,10,15,"C",105],["Elevaciones laterales",3,10,15,"C",105],["Curl inclinado",3,10,15,"D",90],["Tríceps en polea",2,10,15,"D",90],["Flexión de cuello",2,10,15,"E",90],["Extensión de cuello",2,10,15,"E",90]],
 Mar:[["Prensa",4,6,10,"A",150],["Crunch",5,10,15,"A",150],["Extensión de cuádriceps",4,10,15,"B",105],["Curl femoral acostado",3,10,15,"B",105],["Hip thrust",3,6,10,"C",150],["Pantorrilla",5,10,15,"D",90],["Abductores",5,10,15,"D",90]],
-Mié:[["Press militar",3,6,10,"A",120],["Curl martillo",3,10,15,"A",120],["Elevaciones laterales",4,10,15,"B",90],["Tríceps sobre la cabeza",4,10,15,"B",90],["Hombro posterior",5,10,15,"C",105],["Curl predicador",3,10,15,"C",105]],
+Mié:[["Press militar",3,6,10,"A",120],["Curl martillo",3,10,15,"A",120],["Elevaciones laterales",4,10,15,"B",90],["Tríceps sobre la cabeza",4,10,15,"B",90],["Hombro posterior",5,10,15,"C",105],["Curl predicador",3,10,15,"C",105],["Flexión de cuello",2,10,15,"D",90],["Extensión de cuello",2,10,15,"D",90],["Encogimientos (trapecio)",3,10,15,"E",90]],
 Jue:[["Curl femoral acostado",4,10,15,"A",105],["Extensión de cuádriceps",3,10,15,"A",105],["Hip thrust",4,6,10,"B",150],["Elevación de piernas",5,10,15,"B",150],["Curl femoral acostado",3,10,15,"C",105],["Pantorrilla",5,10,15,"D",90],["Abductores",5,10,15,"D",90]],
-Vie:[["Press inclinado",3,6,10,"A",150],["Jalón al pecho",3,6,10,"A",150],["Aperturas",3,10,15,"B",120],["Remo en T",3,6,10,"B",120],["Press militar",2,6,10,"C",120],["Hombro posterior",5,10,15,"C",120],["Fondos (kg = lastre)",2,6,10,"D",120],["Curl prono",3,10,15,"D",120],["Elevaciones laterales",3,10,15,"E",90],["Tríceps sobre la cabeza",3,10,15,"E",90]]};
+Vie:[["Press inclinado",3,6,10,"A",150],["Jalón al pecho",3,6,10,"A",150],["Aperturas",3,10,15,"B",120],["Remo en T",3,6,10,"B",120],["Press militar",2,6,10,"C",120],["Hombro posterior",5,10,15,"C",120],["Fondos (kg = lastre)",2,6,10,"D",120],["Curl prono",3,10,15,"D",120],["Elevaciones laterales",3,10,15,"E",90],["Tríceps sobre la cabeza",3,10,15,"E",90],["Encogimientos (trapecio)",3,10,15,"F",90]]};
 const $=id=>document.getElementById(id);
 const el=(tag,text,cls)=>{const e=document.createElement(tag);if(text!=null)e.textContent=text;if(cls)e.className=cls;return e};
 const now=new Date(),today=[now.getFullYear(),now.getMonth()+1,now.getDate()].map(n=>String(n).padStart(2,"0")).join("-");
@@ -158,6 +160,31 @@ $("backup").onclick=()=>{
   Object.values(logs).sort((a,b)=>a.date.localeCompare(b.date)).forEach(l=>Object.values(l.ex).forEach(x=>Object.values(x.s).forEach(s=>lines.push([l.date,l.day,x.n,s.k,s.r,s.drop?"si":"no"].join(",")))));
   const t=$("csv");t.hidden=false;t.value=lines.join("\n");t.select();
 };
+function stats(by){
+  const out=$("sout");
+  if(out.dataset.by===by){out.dataset.by="";out.replaceChildren();return}
+  out.dataset.by=by;
+  const key=d=>{if(by==="m")return d.slice(0,7);const t=new Date(d+"T12:00:00Z");t.setUTCDate(t.getUTCDate()-(t.getUTCDay()+6)%7);return t.toISOString().slice(0,10)};
+  const P={};
+  Object.values(logs).forEach(l=>Object.values(l.ex).forEach(x=>Object.values(x.s).forEach(q=>{
+    const p=P[key(l.date)]||(P[key(l.date)]={d:new Set(),n:0,r:0,v:0,best:{}});
+    p.d.add(l.date);p.n++;p.r+=q.r;p.v+=q.k*q.r;
+    if(q.k>0)p.best[x.n]=Math.max(p.best[x.n]||0,q.k*(1+q.r/30));
+  })));
+  const keys=Object.keys(P).sort().reverse();
+  const sign=n=>(n>0?"+":"")+n;
+  out.replaceChildren(...(keys.length?keys.map((k,i)=>{
+    const p=P[k],prev=P[keys[i+1]],box=el("section");
+    box.append(el("h2",(by==="m"?"Mes ":"Semana del ")+k),el("p",p.d.size+" días · "+p.n+" series · "+p.r+" reps · volumen "+Math.round(p.v)+" kg"));
+    if(prev){
+      box.append(el("p","Contra el periodo anterior: "+sign(p.n-prev.n)+" series, "+sign(Math.round(p.v-prev.v))+" kg de volumen","tip"));
+      Object.keys(p.best).filter(n=>prev.best[n]).forEach(n=>box.append(el("p",n+": "+sign(Math.round((p.best[n]/prev.best[n]-1)*100))+" % de fuerza estimada")));
+    }
+    return box;
+  }):[el("p","Aún no hay registros.")]));
+}
+$("stats").onclick=()=>stats("w");
+$("statsm").onclick=()=>stats("m");
 $("import").onclick=()=>{
   const t=$("csv");
   if(t.hidden||!t.value.startsWith("fecha,")){t.hidden=false;t.value="";t.placeholder="Pega aquí tu respaldo y vuelve a tocar Importar";t.focus();return}
