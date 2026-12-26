@@ -46,6 +46,7 @@ svg{width:100%}
 <h1>Bitácora de gym</h1>
 <p id="status">Cargando tu historial…</p>
 <nav id="nav"></nav>
+<label>Fecha del registro<input type="date" id="date"></label>
 <button id="bh" class="small">📒 Historial</button> <button id="bs" class="small">📊 Estadísticas</button>
 <div id="sout"></div>
 <div id="list"></div>
@@ -66,7 +67,7 @@ Jue:[["Curl femoral acostado",4,10,15,"A",105],["Extensión de cuádriceps",3,10
 Vie:[["Press inclinado",3,6,10,"A",150],["Jalón al pecho",3,6,10,"A",150],["Aperturas",3,10,15,"B",120],["Remo en T",3,6,10,"B",120],["Press militar",2,6,10,"C",120],["Hombro posterior",5,10,15,"C",120],["Fondos (kg = lastre)",2,6,10,"D",120],["Curl prono",3,10,15,"D",120],["Elevaciones laterales",3,10,15,"E",90],["Tríceps sobre la cabeza",3,10,15,"E",90],["Encogimientos (trapecio)",3,10,15,"F",90]]};
 const $=id=>document.getElementById(id);
 const el=(tag,text,cls)=>{const e=document.createElement(tag);if(text!=null)e.textContent=text;if(cls)e.className=cls;return e};
-const now=new Date(),today=[now.getFullYear(),now.getMonth()+1,now.getDate()].map(n=>String(n).padStart(2,"0")).join("-");
+const now=new Date();let today=[now.getFullYear(),now.getMonth()+1,now.getDate()].map(n=>String(n).padStart(2,"0")).join("-");
 let day=Object.keys(R)[now.getDay()-1]||"Lun",logs={},db=null,path="",ready=true,queue=Promise.resolve();
 
 function local(){try{return JSON.parse(localStorage.getItem("gym")||"{}")}catch(e){return{}}}
@@ -87,12 +88,19 @@ const text=s=>s.map(x=>(x.drop?"↓":"")+x.k+" kg × "+x.r).join(" · ");
 function render(){
   $("nav").replaceChildren(...Object.keys(R).map(d=>{const b=el("button",d,d===day?"on":"");b.onclick=()=>{day=d;render()};return b}));
   const id=today+"_"+Object.keys(R).indexOf(day);
+  $("date").value=today;
+  $("date").onchange=()=>{if($("date").value){today=$("date").value;render()}};
+  refresh();
   $("list").replaceChildren(...R[day].flatMap((e,i)=>{
     const c=card(e,i,id),pair=R[day].filter(x=>x[4]===e[4]);
     if(pair[0]!==e)return [c];
     const head=el("p",pair.length>1?"🔁 Pareja "+e[4]+" (alternar): 1 serie de "+pair[0][0]+" → 1 serie de "+pair[1][0]+" → descanso "+e[5]+" s. Repite.":"Bloque "+e[4]+" (solo, sin pareja): "+e[0]+" → descanso "+e[5]+" s.","tip");
     return [head,c];
   }));
+}
+function refresh(){
+  const o=$("sout");
+  if(o.dataset.v)o.replaceChildren(el("p","Solo registros del día: "+day),...(o.dataset.v==="h"?showHistory():showStats()));
 }
 function card([name,n,lo,hi,g,rest],i,id){
   const box=el("section"),pos=R[day].slice(0,i).filter(x=>x[4]===g).length;
@@ -142,8 +150,18 @@ function card([name,n,lo,hi,g,rest],i,id){
   return box;
 }
 
-let end=0,tick,audio;
+let end=0,tick,audio,alarm,wake;
+function beep(){
+  try{navigator.vibrate&&navigator.vibrate([400,150,400])}catch(e){}
+  try{[0,.3,.6].forEach(d=>{const o=audio.createOscillator(),g=audio.createGain();o.type="square";o.frequency.value=1200;g.gain.value=1;o.connect(g);g.connect(audio.destination);o.start(audio.currentTime+d);o.stop(audio.currentTime+d+.2)})}catch(e){}
+}
+function quiet(){
+  clearInterval(alarm);$("skip").textContent="Saltar";$("skip").className="";
+  try{navigator.vibrate&&navigator.vibrate(0)}catch(e){}
+}
 function start(sec){
+  quiet();
+  try{navigator.wakeLock.request("screen").then(l=>wake=l).catch(()=>{})}catch(e){}
   try{audio=audio||new AudioContext();audio.resume()}catch(e){}
   end=Date.now()+sec*1000;$("timer").style.display="flex";clearInterval(tick);tick=setInterval(paint,250);paint();
 }
@@ -152,8 +170,8 @@ function paint(){
   $("t").textContent=Math.floor(s/60)+":"+String(s%60).padStart(2,"0");
   if(s)return;
   clearInterval(tick);$("t").textContent="¡Ya!";
-  try{navigator.vibrate&&navigator.vibrate([300,100,300])}catch(e){}
-  try{const o=audio.createOscillator();o.connect(audio.destination);o.frequency.value=880;o.start();o.stop(audio.currentTime+.5)}catch(e){}
+  $("skip").textContent="⏹ STOP · Sigo";$("skip").className="on";
+  beep();alarm=setInterval(beep,1200);
 }
 $("more").onclick=()=>{start(Math.max(0,(end-Date.now())/1000)+30)};
 $("backup").onclick=()=>{
@@ -164,7 +182,7 @@ $("backup").onclick=()=>{
 const CATS=[["Pecho",/Press inclinado|de pecho|Aperturas|Fondos/],["Espalda y trapecio",/Remo|Dominadas|Jalón|Encogimientos/],["Hombro",/Press militar|laterales|posterior/],["Pierna y glúteo",/Prensa|cuádriceps|femoral|Hip|Pantorrilla|Abductores/],["Brazos",/Curl|Tríceps/],["Abdomen",/Crunch|piernas/],["Cuello",/cuello/]];
 function data(){
   const D={};
-  Object.values(logs).sort((a,b)=>a.date.localeCompare(b.date)).forEach(l=>Object.values(l.ex).forEach(x=>{
+  Object.values(logs).filter(l=>l.day===day).sort((a,b)=>a.date.localeCompare(b.date)).forEach(l=>Object.values(l.ex).forEach(x=>{
     const sets=Object.values(x.s);
     if(!sets.length)return;
     const e=D[x.n]||(D[x.n]={});
@@ -231,7 +249,7 @@ function select(label,options,value,onchange){
 }
 let view={by:"w",a:"",b:"",ex:""};
 function showStats(){
-  const by=view.by,P=bests(by),keys=Object.keys(P).sort(),redraw=()=>$("sout").replaceChildren(...showStats());
+  const by=view.by,P=bests(by),keys=Object.keys(P).sort(),redraw=refresh;
   const type=select("Ver por",[["w","Semana"],["m","Mes"]],by,v=>{view={by:v,a:"",b:"",ex:view.ex};redraw()});
   if(!keys.length)return [type,el("p","Aún no hay registros.")];
   if(!P[view.b])view.b=keys[keys.length-1];
@@ -254,7 +272,7 @@ function showStats(){
 function toggle(id,draw){
   const out=$("sout");
   if(out.dataset.v===id){out.dataset.v="";out.replaceChildren();return}
-  out.dataset.v=id;out.replaceChildren(...draw());
+  out.dataset.v=id;refresh();
 }
 $("bh").onclick=()=>toggle("h",showHistory);
 $("bs").onclick=()=>toggle("s",showStats);
@@ -288,7 +306,7 @@ $("import").onclick=()=>{
   try{localStorage.setItem("gym",JSON.stringify(logs))}catch(e){}
   $("status").textContent="Series importadas: "+total;render();
 };
-$("skip").onclick=()=>{clearInterval(tick);$("timer").style.display="none"};
+$("skip").onclick=()=>{clearInterval(tick);quiet();try{wake&&wake.release()}catch(e){}$("timer").style.display="none"};
 
 (async()=>{
   logs=local();
